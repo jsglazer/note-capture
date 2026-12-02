@@ -106,6 +106,87 @@ export const DEFAULT_SETTINGS: NoteCapSettings = {
 	},
 };
 
+/** Lowest interval the timer may run at; a smaller stored value is clamped up to this. */
+export const MIN_INTERVAL_MS = 200;
+
+type Raw = Record<string, unknown>;
+
+function isRecord(v: unknown): v is Raw {
+	return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function pickString(v: unknown, fallback: string): string {
+	return typeof v === 'string' ? v : fallback;
+}
+
+function pickBool(v: unknown, fallback: boolean): boolean {
+	return typeof v === 'boolean' ? v : fallback;
+}
+
+function pickEnum<T extends string>(v: unknown, allowed: readonly T[], fallback: T): T {
+	return typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+}
+
+function pickColor(v: unknown, fallback: ColorOption): ColorOption {
+	const r = isRecord(v) ? v : {};
+	return colorOption(pickBool(r.enabled, fallback.enabled), pickString(r.color, fallback.color));
+}
+
+function pickTheme(v: unknown, fallback: ToolbarHighlightThemeColors): ToolbarHighlightThemeColors {
+	const r = isRecord(v) ? v : {};
+	return { fg: pickColor(r.fg, fallback.fg), bg: pickColor(r.bg, fallback.bg) };
+}
+
+/**
+ * Build a complete, well-typed settings object from whatever `loadData()` returned.
+ * A hand-edited, synced or older `data.json` can hold missing keys, wrong types or
+ * a partial `toolbarHighlightFormat`; each field falls back to its default on its
+ * own, and `intervalMs` is clamped so the timer can never spin.
+ */
+export function normalizeSettings(stored: unknown): NoteCapSettings {
+	const d = DEFAULT_SETTINGS;
+	const r = isRecord(stored) ? stored : {};
+
+	let intervalMs = d.intervalMs;
+	if (typeof r.intervalMs === 'number' && Number.isFinite(r.intervalMs)) {
+		intervalMs = Math.max(MIN_INTERVAL_MS, Math.round(r.intervalMs));
+	}
+
+	// An empty delimiter would make every line "contain" it; keep the default instead.
+	const delimiter = pickString(r.delimiter, d.delimiter) || d.delimiter;
+
+	const fmt = isRecord(r.toolbarHighlightFormat) ? r.toolbarHighlightFormat : {};
+
+	return {
+		captureEnabled: pickBool(r.captureEnabled, d.captureEnabled),
+		activationMode: pickEnum(r.activationMode, ['keypress', 'interval'] as const, d.activationMode),
+		intervalMs,
+		delimiterMode: pickEnum(
+			r.delimiterMode,
+			['required', 'optional', 'none'] as const,
+			d.delimiterMode,
+		),
+		delimiter,
+		correctionMode: pickEnum(r.correctionMode, ['autocorrect', 'flag'] as const, d.correctionMode),
+		stickyPage: pickBool(r.stickyPage, d.stickyPage),
+		pageTemplate: pickString(r.pageTemplate, d.pageTemplate),
+		spellcheckEnabled: pickBool(r.spellcheckEnabled, d.spellcheckEnabled),
+		subBulletIndent: pickString(r.subBulletIndent, d.subBulletIndent),
+		pagePrefix: pickString(r.pagePrefix, d.pagePrefix),
+		debugLogging: pickBool(r.debugLogging, d.debugLogging),
+		stickyLastPage: typeof r.stickyLastPage === 'string' ? r.stickyLastPage : null,
+		toolbarHighlightToolbarUuid: pickString(
+			r.toolbarHighlightToolbarUuid,
+			d.toolbarHighlightToolbarUuid,
+		),
+		toolbarHighlightItemUuid: pickString(r.toolbarHighlightItemUuid, d.toolbarHighlightItemUuid),
+		toolbarHighlightFormat: {
+			light: pickTheme(fmt.light, d.toolbarHighlightFormat.light),
+			dark: pickTheme(fmt.dark, d.toolbarHighlightFormat.dark),
+		},
+	};
+}
+
 export class NoteCapSettingTab extends PluginSettingTab {
 	plugin: NoteCapPlugin;
 
@@ -181,7 +262,7 @@ export class NoteCapSettingTab extends PluginSettingTab {
 				.addText((t) =>
 					t.setValue(String(this.plugin.settings.intervalMs)).onChange(async (v) => {
 						const n = parseInt(v, 10);
-						if (!isNaN(n) && n >= 200) {
+						if (!isNaN(n) && n >= MIN_INTERVAL_MS) {
 							this.plugin.settings.intervalMs = n;
 							await this.plugin.saveSettings();
 							this.plugin.restartInterval();

@@ -2,11 +2,11 @@ import { MarkdownView, Modal, Notice, Plugin, Setting, normalizePath } from 'obs
 // @codemirror/* are provided by Obsidian at runtime and externalized by esbuild,
 // so they are intentionally not project dependencies.
 // eslint-disable-next-line import/no-extraneous-dependencies -- provided by Obsidian at runtime, not bundled
-import { keymap } from '@codemirror/view';
+import { keymap, type EditorView } from '@codemirror/view';
 // eslint-disable-next-line import/no-extraneous-dependencies -- provided by Obsidian at runtime, not bundled
 import { Prec } from '@codemirror/state';
 
-import { DEFAULT_SETTINGS, NoteCapSettings, NoteCapSettingTab } from './settings';
+import { NoteCapSettings, NoteCapSettingTab, normalizeSettings } from './settings';
 import { parseLine, splitBulletPrefix, isAlreadyFormatted } from './parser';
 import { buildBullet, formatPage } from './formatter';
 import { isNested } from './nesting';
@@ -150,9 +150,18 @@ export default class NoteCapPlugin extends Plugin {
 			},
 		});
 
-		// Keypress mode: intercept Enter at highest priority.
+		// Command: change the page prefix mid-session without toggling capture off and on.
+		this.addCommand({
+			id: 'set-page-prefix',
+			name: 'Set page prefix',
+			callback: () => this.promptForPrefix(),
+		});
+
+		// Keypress mode: intercept Enter at highest priority. The keymap runs in every
+		// CodeMirror editor (embeds, hover popovers, canvas cards), so pass along the
+		// one the key fired in — handleEnter only acts when it is the active note's.
 		this.registerEditorExtension(
-			Prec.highest(keymap.of([{ key: 'Enter', run: () => this.handleEnter() }])),
+			Prec.highest(keymap.of([{ key: 'Enter', run: (view) => this.handleEnter(view) }])),
 		);
 
 		// Interval mode acts only on lines the user has typed on — track them here.
@@ -306,6 +315,25 @@ export default class NoteCapPlugin extends Plugin {
 		}
 	}
 
+	/** Ask for a new page prefix; capture stays in whatever state it is in. */
+	private promptForPrefix() {
+		new PrefixModal(
+			this.app,
+			this.settings.pagePrefix,
+			(prefix) => void this.setPagePrefix(prefix),
+			() => {
+				// Cancelled — keep the current prefix.
+			},
+		).open();
+	}
+
+	/** Store a new page prefix and confirm it. Exposed for the command and tests. */
+	async setPagePrefix(prefix: string) {
+		this.settings.pagePrefix = prefix;
+		await this.saveSettings();
+		new Notice(prefix ? `Note Capture prefix: "${prefix}"` : 'Note Capture prefix cleared');
+	}
+
 	/**
 	 * Interval mode: commit lines the user has typed on.
 	 *
@@ -391,14 +419,25 @@ export default class NoteCapPlugin extends Plugin {
 		new Notice('Note Capture: no page remembered yet — type a line with a page number first.');
 	}
 
-	/** Called on Enter in keypress mode. Returns true to consume the event. */
-	private handleEnter(): boolean {
+	/**
+	 * Called on Enter in keypress mode. Returns true to consume the event.
+	 *
+	 * `target` is the CodeMirror view the key fired in. It must be the active
+	 * Markdown view's own editor: Enter inside an embedded note or a hover popover
+	 * would otherwise rewrite the cursor line of a different note — the active one.
+	 */
+	private handleEnter(target: EditorView): boolean {
 		if (!this.settings.captureEnabled) return false;
 		if (this.settings.activationMode !== 'keypress') return false;
 
 		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 		if (!view) return false;
 		const editor = view.editor;
+		// Obsidian's Editor wraps the CodeMirror 6 view as `cm` (not in the public typings).
+		if ((editor as unknown as { cm?: EditorView }).cm !== target) {
+			this.debug('skip — Enter fired in an editor other than the active note');
+			return false;
+		}
 		const cursor = editor.getCursor();
 		const raw = editor.getLine(cursor.line);
 
@@ -412,7 +451,7 @@ export default class NoteCapPlugin extends Plugin {
 		opts: { insertNewline: boolean },
 	): boolean {
 		// Never re-process an already-formatted bullet.
-		if (isAlreadyFormatted(raw, this.settings.pageTemplate)) {
+		if (isAlreadyFormatted(raw, this.settings.pageTemplate, this.settings.pagePrefix)) {
 			this.debug('skip — already formatted:', JSON.stringify(raw));
 			return false;
 		}
@@ -501,8 +540,7 @@ export default class NoteCapPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		const stored = (await this.loadData()) as Partial<NoteCapSettings> | null;
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored);
+		this.settings = normalizeSettings(await this.loadData());
 	}
 
 	async saveSettings() {

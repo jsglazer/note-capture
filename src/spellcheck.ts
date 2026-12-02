@@ -27,6 +27,17 @@ function matchCase(original: string, replacement: string): string {
 	return replacement;
 }
 
+/** Cap on `nspell.suggest` calls per checked line — each one can take tens of ms. */
+export const MAX_SUGGESTIONS_PER_CHECK = 3;
+
+/**
+ * One alternation, scanned left to right: group 1 captures a span that must not be
+ * spellchecked (wikilink, markdown link target, inline code, URL); otherwise the
+ * match is a word to check.
+ */
+const TOKEN_RE =
+	/(\[\[[^\]]*\]\]|\]\([^)]*\)|`[^`]*`|\b(?:https?|ftp):\/\/\S+|\bwww\.\S+)|[A-Za-z][A-Za-z']*/g;
+
 export class SpellChecker {
 	private speller: ReturnType<typeof nspellFactory> | null = null;
 
@@ -52,36 +63,62 @@ export class SpellChecker {
 		return this.speller !== null;
 	}
 
-	private analyze(word: string): { misspelled: boolean; suggestion: string | null } {
+	/**
+	 * Classify one word. `allowSuggest` gates `nspell.suggest`, which is slow
+	 * (it edits the word every possible way and checks each candidate) and runs
+	 * synchronously inside the Enter handler. COMMON_MISSPELLINGS lookups are free
+	 * and always run.
+	 */
+	private analyze(
+		word: string,
+		allowSuggest: boolean,
+	): { misspelled: boolean; suggestion: string | null; suggested: boolean } {
 		const lower = word.toLowerCase();
 
 		if (Object.prototype.hasOwnProperty.call(COMMON_MISSPELLINGS, lower)) {
-			return { misspelled: true, suggestion: matchCase(word, COMMON_MISSPELLINGS[lower]) };
+			return {
+				misspelled: true,
+				suggestion: matchCase(word, COMMON_MISSPELLINGS[lower]),
+				suggested: false,
+			};
 		}
 
 		if (this.speller) {
 			if (this.speller.correct(word)) {
-				return { misspelled: false, suggestion: null };
+				return { misspelled: false, suggestion: null, suggested: false };
 			}
+			if (!allowSuggest) return { misspelled: true, suggestion: null, suggested: false };
 			const suggestions = this.speller.suggest(word);
 			return {
 				misspelled: true,
 				suggestion: suggestions.length ? matchCase(word, suggestions[0]) : null,
+				suggested: true,
 			};
 		}
 
-		return { misspelled: false, suggestion: null };
+		return { misspelled: false, suggestion: null, suggested: false };
 	}
 
+	/**
+	 * Check every word in `text`. Spans that are not prose are left untouched:
+	 * wikilinks (`[[Note|alias]]`), markdown link targets (`](url)`), inline code,
+	 * and bare URLs. At most MAX_SUGGESTIONS_PER_CHECK words get an nspell
+	 * suggestion; later misspellings are still flagged, without a suggestion, and
+	 * are not autocorrected.
+	 */
 	check(text: string): CheckResult {
 		const flags: Flag[] = [];
-		const corrected = text.replace(/[A-Za-z][A-Za-z']*/g, (word) => {
-			const { misspelled, suggestion } = this.analyze(word);
+		let suggestCalls = 0;
+		const corrected = text.replace(TOKEN_RE, (match: string, protectedSpan: string | undefined) => {
+			if (protectedSpan !== undefined) return match;
+			const allowSuggest = suggestCalls < MAX_SUGGESTIONS_PER_CHECK;
+			const { misspelled, suggestion, suggested } = this.analyze(match, allowSuggest);
+			if (suggested) suggestCalls++;
 			if (misspelled) {
-				flags.push({ word, suggestion });
+				flags.push({ word: match, suggestion });
 				if (suggestion) return suggestion;
 			}
-			return word;
+			return match;
 		});
 		return { corrected, flags };
 	}

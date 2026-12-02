@@ -46,11 +46,15 @@ function parseWithDelimiter(trimmed: string, delimiter: string): ParsedLine | nu
 /**
  * Try to parse a line where the page number is directly adjacent (no delimiter).
  *   "42Note here"  -> { page: "42",  text: "Note here" }
- *   "xivNote here" -> { page: "xiv", text: "Note here" }
  *   "Note here"    -> null  (no leading page number)
+ *
+ * Only Arabic page numbers are accepted here. A roman numeral can't be told apart
+ * from the start of an ordinary word without a delimiter — "I think so", "Did the
+ * author…", "Mix of…", "Civil war…" all begin with a well-formed numeral — so roman
+ * pages require the delimiter ("xiv/note") in every mode.
  */
 function parseWithoutDelimiter(trimmed: string): ParsedLine | null {
-	const m = trimmed.match(new RegExp(`^(${PAGE_PATTERN_SRC})([\\s\\S]+)`, 'i'));
+	const m = trimmed.match(/^(\d+)([\s\S]+)/);
 	if (!m) return null;
 	const text = m[2].trim();
 	if (text.length === 0) return null;
@@ -119,19 +123,31 @@ export function splitBulletPrefix(raw: string): SplitLine {
 	};
 }
 
-export function isAlreadyFormatted(raw: string, template: string): boolean {
+/** Escape every regex metacharacter in `s`. */
+function escapeRegex(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * True when `raw` already ends with a page reference built from `template`, so it
+ * must not be captured again. `pagePrefix` is the prefix the formatter puts before
+ * the page ("Smith, " → "(Smith, 42)"); it is optional in the match so lines
+ * captured before the prefix was set are still recognised.
+ */
+export function isAlreadyFormatted(raw: string, template: string, pagePrefix = ''): boolean {
 	const trimmed = raw.trimEnd();
 	if (trimmed.length === 0) return false;
 
-	// First, replace the placeholder ${page} with a unique token that contains no regex special characters
+	// Replace the placeholder ${page} with a unique token that contains no regex special characters
 	const token = '___PAGE_PLACEHOLDER_TOKEN___';
 	const tokenized = template.replace(/\$\{page\}/g, token);
 
 	// Escape all regex special characters in the tokenized template
-	const escaped = tokenized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const escaped = escapeRegex(tokenized);
 
-	// Replace the token with the page pattern
-	const pattern = escaped.replace(new RegExp(token, 'g'), PAGE_PATTERN_SRC);
+	// Replace the token with the (optionally prefixed) page pattern
+	const prefixSrc = pagePrefix ? `(?:${escapeRegex(pagePrefix)})?` : '';
+	const pattern = escaped.replace(new RegExp(token, 'g'), () => prefixSrc + PAGE_PATTERN_SRC);
 
 	const regex = new RegExp(pattern + '$', 'i');
 	return regex.test(trimmed);

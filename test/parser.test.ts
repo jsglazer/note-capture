@@ -45,6 +45,47 @@ describe('parseLine', () => {
 	});
 });
 
+describe('parseLine without a delimiter (audit 2026-11-23, High)', () => {
+	// Reproduced in the audit: prose that begins with a well-formed roman numeral
+	// ("I", "Di", "Mix", "Civ", "Vi") was captured and rewritten on Enter.
+	const prose = [
+		'I think so',
+		'Did the author argue',
+		'mix of methods',
+		'Mix of methods',
+		'Civil war history',
+		'vivid prose',
+		'Vivid prose',
+		'CDs are obsolete',
+		'MIT press edition',
+	];
+
+	for (const mode of ['optional', 'none'] as const) {
+		it(`leaves roman-looking prose alone in ${mode} mode`, () => {
+			for (const line of prose) {
+				expect(parseLine(line, '/', mode)).toBeNull();
+			}
+		});
+
+		it(`still parses an Arabic page directly before the text in ${mode} mode`, () => {
+			expect(parseLine('42Note here', '/', mode)).toEqual({ page: '42', text: 'Note here' });
+			expect(parseLine('42 note here', '/', mode)).toEqual({ page: '42', text: 'note here' });
+		});
+	}
+
+	it('still accepts a roman page with the delimiter in optional mode', () => {
+		expect(parseLine('xiv/on the preface', '/', 'optional')).toEqual({
+			page: 'xiv',
+			text: 'on the preface',
+		});
+	});
+
+	it('requires the delimiter for a roman page', () => {
+		expect(parseLine('xivNote here', '/', 'none')).toBeNull();
+		expect(parseLine('xivNote here', '/', 'optional')).toBeNull();
+	});
+});
+
 describe('splitBulletPrefix', () => {
 	it('handles no bullet prefix', () => {
 		expect(splitBulletPrefix('42/hello')).toEqual({
@@ -108,5 +149,17 @@ describe('isAlreadyFormatted', () => {
 	it('does not treat a parenthesised word as a page reference', () => {
 		expect(isAlreadyFormatted('- a note about (civil)', '(${page})')).toBe(false);
 		expect(isAlreadyFormatted('- a note about (mill)', '(${page})')).toBe(false);
+	});
+
+	it('recognises a reference that carries the page prefix (audit 2026-11-23, Low)', () => {
+		expect(isAlreadyFormatted('- note (Smith, 42)', '(${page})', 'Smith, ')).toBe(true);
+		expect(isAlreadyFormatted('- note (Smith, xiv)', '(${page})', 'Smith, ')).toBe(true);
+		// Lines captured before the prefix was set still count as formatted.
+		expect(isAlreadyFormatted('- note (42)', '(${page})', 'Smith, ')).toBe(true);
+		// Regex metacharacters in the prefix are matched literally.
+		expect(isAlreadyFormatted('- note (Ibid. $ 42)', '(${page})', 'Ibid. $ ')).toBe(true);
+		expect(isAlreadyFormatted('- note (IbidX $ 42)', '(${page})', 'Ibid. $ ')).toBe(false);
+		// A different prefix is not mistaken for a reference.
+		expect(isAlreadyFormatted('- note (Jones, 42)', '(${page})', 'Smith, ')).toBe(false);
 	});
 });
