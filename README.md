@@ -27,18 +27,18 @@ Press Enter and it becomes:
   43 / new section       ->   - new section (43)
   ```
   The remembered page survives a reload, so sticky keeps working after you restart Obsidian. If no page is remembered yet, Note Capture tells you instead of silently ignoring the line.
-- **Roman numerals** — `xiv / on the preface` → `- on the preface (xiv)`. Only well-formed numerals count, so ordinary words built from those letters ("civil", "did") are left alone.
+- **Roman numerals** — `xiv / on the preface` → `- on the preface (xiv)`. Only well-formed numerals count, so ordinary words built from those letters ("civil", "did") are left alone. A roman page always needs the delimiter, even in `optional` and `none` delimiter modes. Without one it could not be told apart from prose such as "I think so" or "Mix of methods", so those lines are left alone.
 - **Sub-bullets** — indent the line (using Tab or Space) before typing to make the next note nest as a sub-bullet.
-- **Page prefix** — set a prefix (prompted each time you turn capture on, or in settings) to get `- the author argues X (Smith, 42)`.
-- **Spell check** — each committed line is checked locally. Choose **auto-correct** (fixes inline) or **flag** (shows a notice) in settings.
+- **Page prefix** — set a prefix to get `- the author argues X (Smith, 42)`. You are asked for it each time you turn capture on. To switch sources mid-session without turning capture off, run **Note Capture: Set page prefix** from the command palette. You can also set it in settings. Lines that already end in a reference, with or without the prefix, are never captured twice.
+- **Spell check** — each committed line is checked locally. Choose **auto-correct** (fixes inline) or **flag** (shows a notice) in settings. Wikilinks, link addresses, inline code and URLs are never changed. To keep Enter fast, the full dictionary suggests corrections for at most 3 misspelled words per line; any others are still flagged.
 - **Note Toolbar highlight** — optionally highlight an item in a [Note Toolbar](https://github.com/chrisgurney/obsidian-note-toolbar) toolbar (e.g. a "Note" button) with a custom color whenever capture is installed, enabled, and turned on — a quick visual reminder that capture is live.
 
 ### Activation modes
 
-| Mode                   | When a line is formatted                                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Keypress** (default) | On Enter. Lines that aren't capture entries pass Enter straight through.                                                      |
-| **Interval**           | Without pressing Enter: as soon as you move off a line you typed on, or after you pause on it for one interval (2 s default). |
+| Mode                   | When a line is formatted                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Keypress** (default) | On Enter in the note you are editing. Lines that aren't capture entries, and Enter inside embedded notes or hover popovers, pass straight through. |
+| **Interval**           | Without pressing Enter: as soon as you move off a line you typed on, or after you pause on it for one interval (2 s default).                      |
 
 Interval mode only ever acts on lines you have typed on in the current session, so parking the cursor in existing prose never rewrites it.
 
@@ -48,7 +48,7 @@ Interval mode only ever acts on lines you have typed on in the current session, 
 | ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------- |
 | Activation mode        | keypress    | `keypress` or `interval`                                                                                        |
 | Interval               | 2000 ms     | Interval mode only; minimum 200 ms                                                                              |
-| Delimiter mode         | required    | `required` (`84/note`), `optional`, or `none` (`84note`)                                                        |
+| Delimiter mode         | required    | `required` (`84/note`), `optional`, or `none` (`84note`). Roman pages always need the delimiter (`xiv/note`)    |
 | Delimiter              | `/`         | Separates page from text                                                                                        |
 | Sticky page            | on          | Reuse last page when omitted                                                                                    |
 | Page reference format  | `(${page})` | `${page}` placeholder                                                                                           |
